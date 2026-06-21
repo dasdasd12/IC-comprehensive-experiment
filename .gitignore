@@ -1,0 +1,17 @@
+.matlab_verify_env/
+__pycache__/
+*.pyc
+
+# LaTeX temporary files
+*.aux
+*.out
+*.toc
+*.synctex.gz
+*.fls
+*.fdb_latexmk
+
+# Local previews and editor files
+preview/
+.vscode/
+.idea/
+Thumbs.db

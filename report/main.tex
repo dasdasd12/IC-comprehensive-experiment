@@ -1,0 +1,437 @@
+\documentclass{template/coloredthesis}
+
+\usepackage{float}
+\usepackage[absolute,overlay]{textpos}
+\setlength{\TPHorizModule}{1cm}
+\setlength{\TPVertModule}{1cm}
+\setlength{\parskip}{0.35em}
+\maincolor{305396}{90a9c3}{d8e9e5}
+
+\lstdefinelanguage{Verilog}{
+  morekeywords={
+    module,endmodule,input,output,wire,reg,assign,always,begin,end,if,else,
+    parameter,localparam,integer,function,endfunction,task,endtask,initial,
+    forever,repeat,for,posedge,negedge,signed,real,inout
+  },
+  sensitive=true,
+  morecomment=[l]{//},
+  morecomment=[s]{/*}{*/},
+  morestring=[b]"
+}
+
+\lstset{
+  language=Verilog,
+  basicstyle=\small\ttfamily,
+  keywordstyle=\color{blue!70!black}\bfseries,
+  commentstyle=\color{green!45!black},
+  stringstyle=\color{red!50!black},
+  numbers=left,
+  numberstyle=\tiny\color{gray},
+  numbersep=0.8em,
+  breaklines=true,
+  columns=fullflexible,
+  frame=single,
+  framerule=0.4pt
+}
+
+\renewcommand{\cfttoctitlefont}{\large\bfseries\centering}
+\renewcommand{\cftsecnumwidth}{2.4em}
+\renewcommand{\cftsecindent}{0em}
+\renewcommand{\cftsubsecnumwidth}{3.0em}
+\renewcommand{\cftsubsubsecnumwidth}{4.2em}
+\renewcommand{\cftdotsep}{1}
+
+\begin{document}
+
+\begin{titlepage}
+\thispagestyle{empty}
+\begin{textblock*}{14.8cm}(3.1cm,2.1cm)
+    \centering
+    \includegraphics[width=14.8cm]{template/南京理工大学图样.png}
+\end{textblock*}
+
+\begin{textblock*}{16cm}(2.5cm,8.6cm)
+    \centering
+    {\fontsize{31}{39}\selectfont \kai
+    \begin{tabular}{c}
+        集成电路原理与设计\\[0.35cm]
+        课内实验报告
+    \end{tabular}}
+\end{textblock*}
+
+\begin{textblock*}{16.5cm}(2.2cm,14.2cm)
+    \centering
+    {\fontsize{19pt}{24pt}\selectfont\kai
+    \newcommand{\coveritem}[2]{\makebox[3.1cm][c]{#1} & \underline{\makebox[8.7cm][c]{#2}}\\[0.5cm]}
+    \begin{tabular}{rl}
+        \coveritem{姓\hspace{2em}名}{段蔚伸}
+        \coveritem{学\hspace{2em}号}{923132A10309}
+        \coveritem{专\hspace{2em}业}{微电子科学与工程}
+        \coveritem{指导老师}{王冲，孙大鹰}
+        \coveritem{实验日期}{2026.6.21}
+    \end{tabular}}
+\end{textblock*}
+
+\vspace*{\fill}
+\end{titlepage}
+
+\tableofcontents
+\thispagestyle{empty}
+\setcounter{page}{1}
+\clearpage
+
+\section{实验一：二阶 RC 低通滤波器设计}
+
+\subsection{题目分析}
+
+实验一要求在数字电路时钟频率为 $100\,\mathrm{MHz}$ 时，写出二阶 RC 低通滤波器的 Verilog 代码，并将模拟域传递函数转换到 $z$ 域，再使用流水线方法实现该二阶滤波器。题目给定时间常数为
+\[
+    \tau = 10\,\mathrm{us},
+\]
+模拟域传递函数为
+\[
+    H(s)=\frac{Y(s)}{X(s)}=\frac{1}{(1+\tau s)^2}.
+\]
+该传递函数可以看作两个完全相同的一阶 RC 低通滤波器串联：
+\[
+    H(s)=H_1(s)^2,\qquad H_1(s)=\frac{1}{1+\tau s}.
+\]
+
+一阶 RC 的状态方程为
+\[
+    \frac{dy(t)}{dt}=\frac{x(t)-y(t)}{\tau}.
+\]
+本文采用的实现路径是：先在零阶保持假设下将一阶 RC 环节离散化，再将两个离散一阶环节级联。在 $100\,\mathrm{MHz}$ 时钟下采样周期为 $T=10\,\mathrm{ns}$，即 $T/\tau=0.001$。若在每个采样周期内认为输入保持不变，一阶环节可得到精确离散更新式：
+\[
+    y[n]=(1-\alpha)y[n-1]+\alpha x[n],
+\]
+其中
+\[
+    \alpha=1-e^{-T/\tau}=1-e^{-0.001}=0.0009995001666250083.
+\]
+因此一阶低通的 $z$ 域表达式为
+\[
+    H_1(z)=\frac{\alpha}{1-(1-\alpha)z^{-1}},
+\]
+两级离散一阶环节级联后的离散传递函数为
+\[
+    H(z)=H_1(z)^2
+    =\frac{\alpha^2}{1-2(1-\alpha)z^{-1}+(1-\alpha)^2z^{-2}}.
+\]
+该表达式描述的是 RTL 中两级一阶递推结构的离散传递函数，而不是直接对连续二阶传递函数整体做零阶保持离散化所得的唯一形式。本设计没有直接展开二阶差分方程，而是采用两级一阶递推单元级联，使实现结构与两级 RC 串联的物理含义保持一致。
+
+\subsection{设计与源码实现思路}
+
+实验一对应的主要源码为 \texttt{src/rc2\_lowpass.v}。滤波器输入输出采用十进制定点缩放格式，本文沿用代码变量名记为 \texttt{q10}：存储整数等于实际值乘以 $10$，单位为 $0.1$。例如 $100.0$ 表示为 \texttt{1000}。这不同于通常表示二进制小数位数的 Qm.n 格式；内部状态另设二进制定点小数位 \texttt{FRAC\_BITS=16}，用于保存递推过程中的小数部分。系数 $\alpha$ 使用 Q24 二进制定点小数格式量化：
+\[
+    \alpha_Q=\mathrm{round}(\alpha\cdot 2^{24})=16769.
+\]
+代码中的每次状态更新实际计算为
+\[
+    \Delta y = \mathrm{round}\left((x-y)\cdot\frac{16769}{2^{24}}\right).
+\]
+
+\subsubsection{参数与接口}
+
+\texttt{rc2\_lowpass} 是二阶低通滤波器核心模块，接口包括时钟 \texttt{clk}、低有效复位 \texttt{rst\_n}、\texttt{q10} 缩放输入 \texttt{x\_q10}、\texttt{q10} 缩放输出 \texttt{y\_q10}，以及两级中间状态调试端口。主要参数含义如下：
+
+\begin{itemize}
+    \item \texttt{DATA\_WIDTH=16}：输入输出 \texttt{q10} 缩放整数宽度，足够表示实验二中的 $0\sim200.0$ 信号。
+    \item \texttt{FRAC\_BITS=16}：内部状态小数位宽，提高递推计算精度。
+    \item \texttt{COEFF\_BITS=24}：系数定点小数位宽。
+    \item \texttt{ALPHA\_Q=16769}：$\alpha$ 的 Q24 量化值。
+\end{itemize}
+
+输入首先通过符号扩展和左移转换为内部格式：
+\[
+    x_{\mathrm{scaled}} = x_{\mathrm{q10}}\cdot 2^{16}.
+\]
+对应代码为：
+\begin{lstlisting}
+wire signed [INTERNAL_WIDTH-1:0] x_scaled =
+    {{(INTERNAL_WIDTH-DATA_WIDTH){x_q10[DATA_WIDTH-1]}}, x_q10} <<< FRAC_BITS;
+\end{lstlisting}
+这样可以在滤波器内部保留二进制小数位，显著减小每拍更新量因定点量化过早变为零的风险。
+
+\subsubsection{\texttt{alpha\_update} 与输出转换}
+
+一阶递推核心是
+\[
+    y_{\mathrm{next}} = y + \alpha(x-y).
+\]
+\texttt{alpha\_update} 函数先将差值 \texttt{diff} 与 Q24 系数相乘，然后右移 \texttt{COEFF\_BITS} 位回到内部状态格式。由于 Verilog 算术右移对负数舍入并不等价于对称四舍五入，源码对正负乘积分别处理：正数加 $2^{23}$ 后右移，负数先取绝对值四舍五入后再取负号。这样可以降低长时间递推时的定点偏差。
+
+输出端口要求回到 \texttt{q10} 缩放整数格式，因此 \texttt{to\_q10} 函数负责将内部状态舍入回 \texttt{q10}。该函数同样采用正负对称舍入，避免输出在零附近产生偏置。
+
+\subsubsection{流水线级联结构}
+
+滤波器内部有两个寄存器状态 \texttt{stage1} 和 \texttt{stage2}。第一级计算：
+\[
+    s_1[n]=s_1[n-1]+\alpha(x[n]-s_1[n-1]).
+\]
+第二级计算：
+\[
+    s_2[n]=s_2[n-1]+\alpha(s_1[n]-s_2[n-1]).
+\]
+代码中 \texttt{stage2\_next} 使用 \texttt{stage1\_next} 作为本拍输入，因此第二级使用第一级本拍计算后的结果。两个状态在同一时钟沿更新，等价于无额外采样延迟的两级离散一阶低通级联。
+
+\subsection{实验一小结}
+
+实验一完成了二阶 RC 低通滤波器的离散化和 RTL 实现。模拟域传递函数
+\[
+    H(s)=\frac{1}{(1+\tau s)^2}
+\]
+按“先一阶离散、再两级级联”的路径实现为两级一阶离散递推结构，核心系数为
+\[
+    \alpha=0.0009995001666250083,\quad \alpha_Q=16769.
+\]
+Verilog 实现中，\texttt{stage1} 和 \texttt{stage2} 分别保存两级递推状态，从而形成两级一阶低通滤波器的级联结构。该结构与本文采用的二阶 RC 低通离散模型一致，同时保留了一级输出和二级输出，便于后续 testbench 对中间状态及最终结果进行验证。
+该实现避免了直接展开二阶差分方程带来的系数管理复杂度，使滤波器结构与两级 RC 串联的物理含义保持一致，也为实验二中的三路输入仿真和误差验证提供了统一的 RTL 模块。
+
+\section{实验二：输入激励、testbench 与滤波仿真验证}
+
+\subsection{题目分析}
+
+实验二要求撰写 testbench，并构造三路输入激励信号 $x_1(t)$、$x_2(t)$、$x_3(t)$。其中 $T_{s1}=100\,\mathrm{us}$，$T_{s2}=1\,\mathrm{us}$，数字时钟频率仍为 $100\,\mathrm{MHz}$，所以时钟周期为
+\[
+    T=10\,\mathrm{ns}=0.01\,\mathrm{us}.
+\]
+
+题目公式中的 $N$、$M$ 分别表示 $T_{s1}$ 和 $T_{s2}$ 的周期序号。为便于与 RTL 计数对应，仿真中采用从 $0$ 开始的周期索引；对任意时刻 $t$，有
+\[
+    N=\left\lfloor \frac{t}{T_{s1}}\right\rfloor,\qquad
+    M=\left\lfloor \frac{t}{T_{s2}}\right\rfloor.
+\]
+RTL 实现中无需显式保存完整的 $N$、$M$，计算重点可转化为周期内相位 $t-N T_{s1}$ 和 $t-MT_{s2}$，因此可通过时钟计数器对相应周期长度取模获得。
+
+第一路 $x_1(t)$ 是周期为 $T_{s1}$ 的三角波：
+\[
+x_1(t)=
+\begin{cases}
+\dfrac{200}{T_{s1}}\left(t-N T_{s1}\right),&
+N T_{s1}\leq t<N T_{s1}+\dfrac{T_{s1}}{2}\\[0.6em]
+-\dfrac{200}{T_{s1}}\left(t-N T_{s1}\right)+200,&
+N T_{s1}+\dfrac{T_{s1}}{2}\leq t<(N+1)T_{s1}
+\end{cases}.
+\]
+由于 $100\,\mathrm{us}$ 对应 $10000$ 个时钟周期，所以 $x_1(t)$ 前 $5000$ 拍从 $0$ 上升到 $100$，后 $5000$ 拍从 $100$ 回落到 $0$。
+
+第二路 $x_2(t)$ 是周期为 $T_{s2}$ 的斜坡波：
+\[
+    x_2(t)=\frac{200}{T_{s2}}\left(t-MT_{s2}\right),\quad
+    MT_{s2}\leq t<(M+1)T_{s2}.
+\]
+连续时间表达式在每个 $T_{s2}$ 周期内从 $0$ 线性上升，并在周期末端左极限趋近 $200.0$。RTL 在 $100\,\mathrm{MHz}$ 时钟沿取样，周期内相位依次为 $0$ 至 $99$。因此采样序列为 $0$、$2.0$、$\ldots$、$198.0$，下一拍相位回到 $0$。
+
+第三路 $x_3(t)$ 由比较得到：
+\[
+x_3(t)=
+\begin{cases}
+100,& x_1(t)\geq x_2(t)\\
+0,& x_1(t)<x_2(t)
+\end{cases}.
+\]
+由于 $x_2(t)$ 每 $1\,\mathrm{us}$ 快速从 $0$ 增大到接近 $200.0$，而 $x_1(t)$ 是 $0\sim100.0$ 的慢速三角波，$x_3(t)$ 表现为由两路波形比较得到的脉冲序列。
+
+\subsection{设计与源码实现思路}
+
+实验二主要由激励生成模块和 testbench 组成，并沿用实验一中的 \texttt{q10} 十进制定点缩放格式，以满足三路输入激励小数点后一位的精度要求。例如实际值 $100.0$ 表示为 \texttt{1000}，实际值 $198.0$ 表示为 \texttt{1980}。
+
+\subsubsection{stimulus generator 模块}
+
+\texttt{stimulus\_generator} 根据当前采样序号 \texttt{sample\_index} 产生三路激励。主要参数为：
+\[
+    T_{s1}=100\,\mathrm{us}=10000\ \text{cycles},\qquad
+    T_{s2}=1\,\mathrm{us}=100\ \text{cycles}.
+\]
+代码先计算 $x_1(t)$ 在 $100\,\mathrm{us}$ 周期内的相位：
+\[
+    \texttt{phase1}=\texttt{sample\_index}\bmod \texttt{TS1\_CYCLES}.
+\]
+若相位处于前半周期，则用上升段公式；否则用下降段公式。\texttt{q10} 缩放下 $100.0$ 为 \texttt{1000}，因此上升段等效为：
+\[
+    x_1=\frac{\texttt{phase1}\times1000}{5000}.
+\]
+
+$x_2(t)$ 的相位由
+\[
+    \texttt{phase2}=\texttt{sample\_index}\bmod \texttt{TS2\_CYCLES}
+\]
+得到。根据题目中的 $200/T_{s2}$，$x_2(t)$ 在 $1\,\mathrm{us}$ 内从 $0$ 增加，并在连续时间周期末端左极限趋近 $200.0$。\texttt{q10} 缩放下 $200.0$ 的比例系数为 \texttt{2000}，代码实际采用四舍五入后的整数表达式：
+\[
+    x_2=\left\lfloor\frac{\texttt{phase2}\times2000+50}{100}\right\rfloor.
+\]
+因此周期内采样输出为 $0,2.0,\ldots,198.0$，并能稳定保持小数点后一位精度。
+
+$x_3(t)$ 直接使用比较表达式实现：
+\begin{lstlisting}
+x3_q10 = (x1_calc >= x2_calc) ? 16'sd1000 : 16'sd0;
+\end{lstlisting}
+当 $x_1(t)\geq x_2(t)$ 时输出 $100.0$，否则输出 $0.0$。
+
+\subsubsection{testbench 与参考模型}
+
+\texttt{tb\_ic\_experiment.v} 负责产生时钟复位、实例化激励生成模块、实例化三路二阶低通滤波器，并建立参考模型。关键设计如下：
+
+\begin{itemize}
+    \item 时钟周期设置为 \texttt{CLK\_PERIOD\_NS=10}，对应 $100\,\mathrm{MHz}$。
+    \item 三个 \texttt{rc2\_lowpass} 实例分别处理 $x_1$、$x_2$、$x_3$。
+    \item \texttt{\$dumpfile} 和 \texttt{\$dumpvars} 生成 \texttt{tb\_ic\_experiment.vcd}。
+    \item \texttt{update\_ref} 使用 real 类型实现同一个 $z$ 域递推模型，作为 testbench 内部参考。
+    \item \texttt{check\_sample} 将 RTL 输出与参考模型逐点比较，记录最大误差并在超过容限时报告失败。
+\end{itemize}
+
+误差容限设置为 \texttt{ERROR\_LIMIT\_Q10=8}，对应实际数值 $0.8$。考虑到输出精度规定为小数点后一位，且滤波系数采用 Q24 定点量化，该容限能够包含量化误差与舍入误差的影响。
+
+\subsection{仿真环境与基础结果}
+
+实验工程建立在：
+\begin{lstlisting}[language={}]
+C:\program1\Program\2019.2vivadoprj-master\IC experiment
+\end{lstlisting}
+仿真使用 Icarus Verilog，命令由 \texttt{run\_sim.ps1} 自动完成：
+\begin{lstlisting}[language={},caption={Icarus 仿真命令}]
+powershell -ExecutionPolicy Bypass -File .\run_sim.ps1
+\end{lstlisting}
+脚本内部先使用 Icarus Verilog 编译源码，并指定测试平台作为顶层模块。编译完成后再调用运行器执行仿真，最终生成以下两个文件：
+\begin{lstlisting}[language={}]
+icarus/tb_ic_experiment.vvp
+tb_ic_experiment.vcd
+\end{lstlisting}
+
+核心文件如下：
+\begin{table}[H]
+\centering
+\caption{实验工程文件说明}
+\begin{tabularx}{\textwidth}{l>{\raggedright\arraybackslash}X}
+\toprule
+文件 & 作用 \\
+\midrule
+\texttt{src/rc2\_lowpass.v} & 二阶 RC 低通滤波器 RTL 实现 \\
+\texttt{src/stimulus\_generator.v} & 三路输入激励生成模块 \\
+\texttt{tb/tb\_ic\_experiment.v} & 自校验 testbench 和参考模型 \\
+\texttt{run\_sim.ps1} & Icarus Verilog 编译与仿真脚本 \\
+\texttt{icarus/tb\_ic\_experiment.vvp} & Icarus 编译产物 \\
+\texttt{tb\_ic\_experiment.vcd} & 仿真波形文件 \\
+\texttt{scripts/vcd\_health\_check.py} & VCD 关键信号健康检查脚本 \\
+\texttt{scripts/independent\_model\_check.py} & 独立浮点模型验证脚本 \\
+\texttt{scripts/matlab\_control\_verify.py} & Anaconda/Python 下 \texttt{python-control} 验证脚本 \\
+\texttt{run\_matlab\_verify.ps1} & 临时验证环境创建与 \texttt{control.matlab} 接口验证脚本 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+仿真运行 $30000$ 个时钟周期，总时长约 $300\,\mathrm{us}$。仿真输出显示：
+\begin{lstlisting}[language={},caption={仿真日志摘要}]
+[SUMMARY] cycles=30000 alpha_real=0.0009995001666250 alpha_q24=16769/16777216
+[SUMMARY] max_err_q10: x1=1 x2=1 x3=1 limit=8
+[PASS] RC2 low-pass outputs match the real-valued z-domain reference within tolerance.
+\end{lstlisting}
+其中最大误差单位为 \texttt{q10} 整数单位，$1$ 表示实际数值 $0.1$。三路滤波输出与 real 参考模型相比，最大误差分别为：
+\[
+    e_{y1}=0.1,\qquad e_{y2}=0.1,\qquad e_{y3}=0.1.
+\]
+均远小于容限 $0.8$，说明在本次 $30000$ 个采样点和三组指定输入激励下，RTL 定点递推与 testbench real 参考模型在设定误差容限内一致。
+
+图 \ref{fig:logs} 汇总了后文说明的 VCD 信号检查、独立浮点模型验证和 \texttt{control} 的 \texttt{matlab} 接口验证结果。
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.96\textwidth]{figures/simulation_logs.png}
+    \caption{Icarus 仿真、VCD 信号检查、独立模型与 \texttt{control.matlab} 验证结果}
+    \label{fig:logs}
+\end{figure}
+
+\subsection{波形分析与多模型交叉验证}
+
+图 \ref{fig:overview} 给出从 VCD 文件自动提取的三路输入和三路滤波输出。上半部分中，$x_1(t)$ 呈现 $100\,\mathrm{us}$ 周期三角波；$x_2(t)$ 每 $1\,\mathrm{us}$ 按采样序列从 $0$ 上升到 $198.0$ 后回到 $0$；$x_3(t)$ 根据 $x_1(t)\geq x_2(t)$ 形成比较脉冲。下半部分是二阶 RC 低通后的输出。
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.98\textwidth]{figures/waveforms_overview.png}
+    \caption{VCD 自动提取的输入激励与滤波输出总览}
+    \label{fig:overview}
+\end{figure}
+
+滤波输出中，$y_1(t)$ 对三角波输入表现出明显平滑和相位滞后；$y_2(t)$ 对高频锯齿波输入表现为平滑后的平均趋势；$y_3(t)$ 对比较脉冲进行低通平滑。这些现象符合二阶低通滤波器对高频和突变分量的抑制特性。
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.98\textwidth]{figures/waveforms_zoom.png}
+    \caption{前 20 us 局部波形放大}
+    \label{fig:zoom}
+\end{figure}
+
+图 \ref{fig:zoom} 的局部放大结果显示，$x_2(t)$ 每 $1\,\mathrm{us}$ 重复一次锯齿斜坡，$x_3(t)$ 在 $x_1(t)$ 不小于 $x_2(t)$ 时出现高电平脉冲。对应输出 $y_2(t)$ 和 $y_3(t)$ 均呈现平滑变化，不跟随输入的高频跳变。
+
+除 testbench 数值比对外，还对 VCD 文件进行了关键信号有效性检查。检查内容包括时钟周期、复位释放、关键输入输出翻转情况，以及复位释放后是否存在 X/Z 状态。日志显示：
+\begin{lstlisting}[language={},caption={VCD 信号检查摘要}]
+[VCD INFO] x1_q10: changes=6000 distinct=1001 min=0 max=1000
+[VCD INFO] x2_q10: changes=29999 distinct=100 min=0 max=1980
+[VCD INFO] x3_q10: changes=599 distinct=2 min=0 max=1000
+[VCD INFO] y1_q10: changes=3555 distinct=794 min=1 max=794
+[VCD INFO] y2_q10: changes=1014 distinct=990 min=1 max=990
+[VCD INFO] y3_q10: changes=1781 distinct=402 min=1 max=402
+[VCD PASS] clock/reset sane, required signals toggle, and no X/Z values after reset in tb_ic_experiment.vcd
+\end{lstlisting}
+
+为对 testbench 内置参考模型进行交叉检查，另编写了与 Verilog testbench 分离的独立浮点模型检查脚本。该脚本重新根据题面公式生成 $x_1(t)$、$x_2(t)$、$x_3(t)$，再用浮点 $z$ 域递推模型计算二阶低通输出，并从 VCD 中读取 RTL 实际结果逐点比较。检查结果为：
+\begin{lstlisting}[language={},caption={独立浮点模型检查摘要}]
+[MODEL INFO] stimulus ranges q10: x1=0..1000 x2=0..1980 x3=0..1000
+[MODEL INFO] max_err_q10: x1_q10=0 x2_q10=0 x3_q10=0 y1_q10=1 y2_q10=1 y3_q10=1 limit=8
+[MODEL PASS] VCD signals match the independent floating-point model within tolerance.
+\end{lstlisting}
+这说明 VCD 中的数字滤波结果不仅通过 Verilog testbench 内部参考模型，也与独立浮点仿真模型在本次仿真范围和设定容限内一致。
+
+为降低验证过程对 testbench 内部参考模型的依赖，本文进一步使用 Anaconda Python 建立临时验证环境，并安装 \texttt{python-control} 库。该库提供 \texttt{control} 的 \texttt{matlab} 接口，函数命名和调用方式接近 MATLAB Control System Toolbox；实际运行过程基于 Python 环境，并不调用 MATLAB 软件本体。验证脚本调用该接口中的 \texttt{tf}、\texttt{c2d} 和 \texttt{lsim}，先建立一阶 RC 连续模型
+\[
+    H_1(s)=\frac{1}{\tau s+1},
+\]
+再用零阶保持方法得到
+\[
+    H_1(z)=\mathrm{c2d}(H_1(s),T,\texttt{'zoh'}),\qquad H(z)=H_1(z)^2.
+\]
+随后将同一组 $x_1(t)$、$x_2(t)$、$x_3(t)$ 输入该 \texttt{control.matlab} 模型，并读取 VCD 中的 RTL 输出逐点比较。由于 \texttt{control.matlab} 对离散传递函数的 \texttt{lsim} 输出索引与 RTL 的“时钟沿后记为当前拍输出”约定存在显示对齐差异，脚本将 \texttt{lsim} 的第 $k+2$ 个输出样本与 RTL 第 $k$ 拍输出比较；该处理用于匹配采样编号，不表示 RTL 额外引入两个物理采样周期延迟。运行命令为：
+\begin{lstlisting}[language={},caption={control.matlab 验证命令}]
+powershell -ExecutionPolicy Bypass -File .\run_matlab_verify.ps1
+\end{lstlisting}
+该命令创建临时验证环境并运行脚本，主要版本为 Python 3.7.0、control 0.9.2、numpy 1.21.6 和 scipy 1.7.3，运行后生成 \texttt{matlab\_control\_verify.log}。验证日志摘要如下：
+\begin{lstlisting}[language={},caption={control.matlab 验证摘要}]
+[MATLAB ENV] python=3.7.0
+[MATLAB ENV] control=0.9.2 numpy=1.21.6 scipy=1.7.3
+[MATLAB MODEL] H1z=c2d(tf([1],[tau,1]), Tclk, 'zoh'), H(z)=H1z^2
+[MATLAB INFO] stimulus ranges q10: x1=0..1000 x2=0..1980 x3=0..1000
+[MATLAB INFO] max_err_q10: x1_q10=0 x2_q10=0 x3_q10=0 y1_q10=1 y2_q10=1 y3_q10=1 limit=8
+[MATLAB PASS] VCD signals match the MATLAB-style control.matlab model within tolerance.
+\end{lstlisting}
+该结果说明 RTL 输出与 \texttt{control.matlab} 接口建立的离散滤波模型在设定容限内一致，最大输出误差仍不超过 \texttt{q10} 的 $1$ 个单位，即实际值 $0.1$。
+
+\subsection{实验二小结}
+
+实验二完成了三路输入激励生成、testbench 搭建、Icarus Verilog 仿真以及多模型验证。三路激励均采用 \texttt{q10} 缩放格式，输出精度达到小数点后一位；仿真过程生成了 \texttt{vvp} 和 \texttt{vcd} 文件，VCD 有效性检查表明关键信号翻转正常，复位释放后未出现 X/Z 状态。
+
+在数值验证方面，RTL 输出分别与 testbench 内部 real 参考模型、独立浮点模型以及 \texttt{control.matlab} 接口建立的离散模型进行了逐点比较，滤波输出最大误差均不超过实际值 $0.1$。由此可见，实验二在完成激励生成与仿真流程的基础上，从波形、数值误差和独立模型三个角度验证了二阶低通滤波器实现与所采用离散递推模型的一致性。
+
+\section*{实验总结}
+\addcontentsline{toc}{section}{实验总结}
+
+本报告按实验一和实验二两个主体部分展开：实验一完成二阶 RC 低通滤波器的离散化推导与 RTL 实现，实验二完成三路输入激励构造、testbench 搭建和滤波仿真验证。验证结果表明，在本次 $30000$ 个采样点、三组指定输入激励和当前误差容限下，定点 RTL 输出与 testbench real 参考模型、独立 Python 浮点模型以及 \texttt{control.matlab} 离散模型的逐点比较均未超过容限；观测到的最大输出误差为 \texttt{q10} 的 $1$ 个单位，即实际值 $0.1$。
+
+实验过程同时表明，模拟滤波器离散化、定点量化、RTL 实现和仿真验证之间需要保持参数一致，其中采样周期、量化格式和舍入方式会直接影响最终误差。
+
+\clearpage
+\appendix
+\section*{附录：关键源码}
+
+以下列出正文中引用的关键 Verilog 源码，顺序对应实验一的滤波器实现和实验二的激励、testbench 实现。
+
+\subsection*{\texttt{rc2\_lowpass.v}}
+\lstinputlisting[language=Verilog]{src/rc2_lowpass.v}
+
+\subsection*{\texttt{stimulus\_generator.v}}
+\lstinputlisting[language=Verilog]{src/stimulus_generator.v}
+
+\subsection*{\texttt{tb\_ic\_experiment.v}}
+\lstinputlisting[language=Verilog]{src/tb_ic_experiment.v}
+
+\end{document}
